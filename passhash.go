@@ -15,7 +15,7 @@ import (
 	"fmt"
 
 	"strings"
-	
+
 	"errors"
 
 	"regexp"
@@ -25,13 +25,19 @@ import (
 
 // argon2id parameters used by Hash and required by Verify.
 const (
-	saltLen     = 16 // bytes
-	keyLen      = 32 // bytes
-	iterations  = 2
-	memory      = 19 * 1024 // KiB (19 MiB)
-	threads     = 1
-	parallelism = 1
+	saltLen    = 16 // bytes
+	keyLen     = 32 // bytes
+	iterations = 2
+	memory     = 19 * 1024 // KiB (19 MiB)
+	threads    = 1
 )
+
+var hashFormat = regexp.MustCompile(`^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`)
+
+// ErrWrongHashFormat is returned by Verify when the hash is malformed or was
+// created with parameters other than the ones used by this package. Use
+// errors.Is to check for it.
+var ErrWrongHashFormat = errors.New("passhash: hash has the wrong format")
 
 // Hash returns the argon2id hash of password, ready to be stored. The result
 // has the form:
@@ -43,6 +49,7 @@ const (
 //
 // The returned error is currently always nil.
 func Hash(password string) (string, error) {
+
 	// create salt
 	salt := make([]byte, saltLen)
 	// generate a random salt
@@ -52,8 +59,7 @@ func Hash(password string) (string, error) {
 	// encode the salt and the key into readable characters
 	encodedSalt := base64.RawStdEncoding.EncodeToString(salt)
 	encodedKey := base64.RawStdEncoding.EncodeToString(key)
-
-	passwordToStore := fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, memory, iterations, parallelism, encodedSalt, encodedKey)
+	passwordToStore := fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, memory, iterations, threads, encodedSalt, encodedKey)
 	return passwordToStore, nil
 
 }
@@ -66,28 +72,21 @@ func Hash(password string) (string, error) {
 // other than the ones used by this package.
 func Verify(password, hash string) (bool, error) {
 
-	hashFormat, err := regexp.Compile(`^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`)
-	if (err != nil) {
-		return false, err
-	}
 	if !hashFormat.MatchString(hash) {
-		return false, errors.New("Hash has the wrong format") 
+		return false, ErrWrongHashFormat
 	}
 	parts := strings.Split(hash, "$")
-	encodedSalt := parts[len(parts) - 2]	
-	encodedKey := parts[len(parts) - 1]
-	salt, err := base64.RawStdEncoding.DecodeString(encodedSalt) 
+	encodedSalt := parts[len(parts)-2]
+	encodedKey := parts[len(parts)-1]
+	salt, err := base64.RawStdEncoding.DecodeString(encodedSalt)
 	if err != nil {
-		return false, err;
+		return false, err
 	}
 	genKey := argon2.IDKey([]byte(password), salt, iterations, memory, threads, keyLen)
 	key, err := base64.RawStdEncoding.DecodeString(encodedKey)
 	if err != nil {
-		return false, err;
+		return false, err
 	}
 	result := subtle.ConstantTimeCompare(key, genKey)
-	return result == 1 , nil
-		
-	
-
+	return result == 1, nil
 }
